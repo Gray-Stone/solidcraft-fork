@@ -441,10 +441,32 @@ fn pin_history_compares_saved_steps_without_changing_the_selection() {
     let row = &listed(&h)[0];
     assert_eq!(row.after(0), vec![[10., 15., 10.]]);
     assert_eq!(row.after(1), vec![[30., 15., 10.]]);
-    for (button, expected) in [("review:history", Some(1)), ("review:previous", Some(0)), ("review:next", Some(1)), ("review:history", None)] {
+    for (button, expected) in [("review:history", Some(1)), ("review:previous", Some(0)), ("review:next", Some(1)), ("review:exit_history", None)] {
         crate::test_support::click(&mut h, button);
         h.frames(4);
         assert_eq!(h.app.review.history, expected);
         assert_eq!(h.app.session.selection, before);
     }
+    crate::test_support::click(&mut h, "review:select");
+    h.frames(3);
+    let picks = h.app.session.selection.clone();
+    assert!(!picks.is_empty());
+    crate::test_support::click(&mut h, "review:history");
+    h.frames(3);
+    h.step(&json!({"key":"Escape"})).unwrap();
+    h.frames(3);
+    assert_eq!(h.app.review.history, None);
+    assert_eq!(h.app.session.selection, picks);
+
+    h.app.run("select.clear", json!({})).unwrap();
+    h.frames(3);
+    crate::test_support::click(&mut h, "review:history");
+    h.frames(3);
+    assert!(h.app.review.history.is_some() && !h.app.session.has_selection());
+    h.step(&json!({"key":"Escape"})).unwrap();
+    h.frames(3);
+    assert!(h.app.review.history.is_none() && h.app.review.open, "the first press leaves history");
+    h.step(&json!({"key":"Escape"})).unwrap();
+    h.frames(3);
+    assert!(!h.app.review.open, "the next press closes Review");
 }
