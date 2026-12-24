@@ -3441,6 +3441,7 @@ impl SolveApp {
                     // tabs. Its feature ids must not inherit views from the old design.
                     documents::forget_sketch_views(self);
                     documents::release_panels(self);
+                    self.review.reset_document();
                     documents::reset_chat(self);
                     // The design in the tab now reads its links by itself within the folders of
                     // whoever replaced it, when that is a model that reaches files only through the
