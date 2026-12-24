@@ -1838,6 +1838,8 @@ pub struct Session {
     /// [`Session::has_selection`]. Any explicit select replaces the scope.
     pub selection_all_bodies: bool,
     pub path: Option<String>,
+    /// An embedded editor may receive the review from its host even for a pathless design.
+    pub hosted_review: Option<Box<solidcraft_io::markups::Hosted>>,
     /// The file of the design this session is a scratch copy of ([`Session::scratch`]): the copy's
     /// own `path` stays `None` so nothing run on it saves over that file. Read by `doc.info` and
     /// Break Link ([`Session::design_path`]); never saved, never adopted. `None` in a session that is not a copy.
@@ -2301,6 +2303,8 @@ pub struct LiveEdit {
 #[derive(Clone)]
 pub(crate) struct Checkpoint {
     pub id: u64,
+    /// Only used when returning to a different design. Same-design undo never rewinds comments.
+    hosted_review: Option<Box<solidcraft_io::markups::Hosted>>,
     pub document_id: String,
     pub doc: Arc<Document>,
     // Absent until a Form command needs to preserve this checkpoint's editor.
@@ -3198,6 +3202,7 @@ impl Session {
             selection: Vec::new(),
             selection_all_bodies: false,
             path: None,
+            hosted_review: None,
             source_path: None,
             ids: solidcraft_doc::ids::IdSource::from_entropy(),
             issued_ids,
@@ -3398,6 +3403,7 @@ impl Session {
         let appearance_library = self.appearance_library.take();
         let render_viewport = self.render_viewport.clone();
         let render_jobs = self.render_jobs.scratch();
+        self.remember_review_at_checkpoints();
         let mut checkpoints = std::mem::take(&mut self.checkpoints);
         let checkpoint_list = self.checkpoint_list;
         for checkpoint in &mut checkpoints {
@@ -3507,6 +3513,11 @@ impl Session {
             Ok(Err(reason)) => Err(EngineError::Refused { cmd: spec.id.to_string(), reason }),
             Err(_) => Err(EngineError::Internal(spec.id.to_string(), "the host's command check failed".into())),
         }
+    }
+
+    /// A hosted review has its own save and acknowledgement, independent of the design.
+    pub fn review_dirty(&self) -> bool {
+        self.hosted_review.as_ref().is_some_and(|review| review.dirty)
     }
 
     /// The design has changes not in its file: in the document, in what is hidden, or a
@@ -7254,6 +7265,16 @@ impl Session {
         }
     }
 
+    // Comments live outside design history. Only when leaving a design do we
+    // keep its latest review for a rollback that brings the design back.
+    fn remember_review_at_checkpoints(&mut self) {
+        for checkpoint in &mut self.checkpoints {
+            if checkpoint.document_id == self.document_id {
+                checkpoint.hosted_review.clone_from(&self.hosted_review);
+            }
+        }
+    }
+
     fn store_form_at_checkpoints(&mut self, form: Option<Box<forms_prototype::Form>>) {
         let form = Arc::new(form);
         for checkpoint in self.checkpoints.iter_mut().rev().take_while(|checkpoint| checkpoint.form.is_none()) {
@@ -7278,6 +7299,7 @@ impl Session {
         self.next_checkpoint += 1;
         self.checkpoints.push(Checkpoint {
             id,
+            hosted_review: None,
             document_id: self.document_id.clone(),
             doc: self.doc.clone(),
             form: None,
@@ -7362,6 +7384,10 @@ impl Session {
         });
         self.doc_generation = self.doc_generation.wrapping_add(1);
         self.doc = c.doc;
+        if self.document_id != c.document_id {
+            self.remember_review_at_checkpoints();
+            self.hosted_review = c.hosted_review;
+        }
         self.document_id = c.document_id;
         self.design_revision = solidcraft_doc::ids::new_design_revision();
         // A row put on the design after the checkpoint is gone with it.
@@ -7506,6 +7532,7 @@ impl Session {
             selection: self.selection.clone(),
             selection_all_bodies: self.selection_all_bodies,
             path: None,
+            hosted_review: None,
             source_path: self.path.clone().or_else(|| self.source_path.clone()),
             ids: self.ids.clone(),
             issued_ids: self.issued_ids,
@@ -7807,6 +7834,7 @@ impl Session {
             selection: Vec::new(),
             selection_all_bodies: false,
             path: self.path.clone(),
+            hosted_review: None,
             source_path: self.path.clone().or_else(|| self.source_path.clone()),
             ids: self.ids.clone(),
             issued_ids: self.issued_ids,
